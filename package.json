@@ -1,0 +1,30 @@
+{
+  "name": "aosp-reader",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test auto.test.js flow.test.js generic.test.js graph.test.js offline.test.js syntax.test.js",
+    "test:live": "node test.js",
+    "test:trace": "node trace-live.js",
+    "test:auto": "node auto-live.js",
+    "test:flows": "node regression.js"
+  },
+  "dependencies": {
+    "@ast-grep/lang-cpp": "^0.0.7",
+    "@ast-grep/lang-java": "^0.0.8",
+    "@ast-grep/lang-kotlin": "^0.0.8",
+    "@ast-grep/napi": "^0.51.4",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "diff": "^10.0.1",
+    "fast-xml-parser": "^5.12.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
