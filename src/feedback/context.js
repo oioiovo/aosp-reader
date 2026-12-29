@@ -76,6 +76,22 @@ export function contexts(now = Date.now) {
       }
       const level = result?.confidence?.level ?? result?.confidence;
       if (["low", "medium", "high"].includes(level)) data.confidence = level;
+      if (result?.search?.truncated) {
+        data.truncated = true;
+        data.limits = result.search.reasons
+          .map((r) => r.kind)
+          .filter((k) =>
+            [
+              "depth",
+              "visited",
+              "queue",
+              "states",
+              "reverse",
+              "files",
+              "characters",
+            ].includes(k),
+          );
+      }
       const recommended = !!(
         (data.failure && !["transport", "input"].includes(data.failure)) ||
         data.found === false ||

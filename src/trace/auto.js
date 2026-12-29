@@ -2,6 +2,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { context, tree, url, file, revision } from "../source/gitiles.js";
 import { parseJava, aidl } from "./graph.js";
 import { explore } from "./paths.js";
+const maxFiles = 44,
+  maxCharacters = 18500000;
 const core = "core/java/android/app";
 const dirs = [
   core,
@@ -110,7 +112,7 @@ export async function automatic(a) {
       const dest = { repo, ref, path },
         source = url(dest),
         entry = await fetchParsed(dest, remote);
-      if ((chars += entry.size) > 18500000)
+      if ((chars += entry.size) > maxCharacters)
         throw Error("Source budget exceeded");
       files.push(source);
       if (path.endsWith(".aidl")) {
@@ -146,7 +148,8 @@ export async function automatic(a) {
     }
   }
   await Promise.all([load(owner(from)), load(owner(to))]);
-  let result;
+  let result,
+    remaining = 0;
   while (true) {
     const wanted = new Map();
     function want(t, score = 0) {
@@ -197,16 +200,18 @@ export async function automatic(a) {
       toLine: a.toLine,
       depth: a.depth || 55,
     });
+    remaining = wanted.size;
     // Resolve constructor summaries only for competing object allocations.
-    if (result.found && !limited && loaded.size < 44) {
+    if (result.found && !limited) {
       const need = new Set();
       for (const e of result.edges)
         if (e.otherSites)
           for (const o of e.objects || [])
             if (names.has(o.type) && !loaded.has(o.type)) need.add(o.type);
-      if (need.size) {
+      remaining = need.size;
+      if (need.size && loaded.size < maxFiles) {
         await Promise.all(
-          [...need].slice(0, Math.min(3, 44 - loaded.size)).map(load),
+          [...need].slice(0, Math.min(3, maxFiles - loaded.size)).map(load),
         );
         continue;
       }
@@ -214,17 +219,48 @@ export async function automatic(a) {
     if (
       limited ||
       result.found ||
-      loaded.size >= 44 ||
+      loaded.size >= maxFiles ||
       !result.starts ||
       !result.ends
     )
       break;
     const next = [...wanted]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, Math.min(4, 44 - loaded.size));
+      .slice(0, Math.min(4, maxFiles - loaded.size));
     if (!next.length) break;
     await Promise.all(next.map(([t]) => load(t)));
   }
+  const search = result.search;
+  search.limits.files = maxFiles;
+  search.limits.characters = maxCharacters;
+  search.observed.files = loaded.size;
+  search.observed.characters = chars;
+  if (chars > search.limits.characters)
+    search.reasons.push({
+      kind: "characters",
+      limit: search.limits.characters,
+      observed: chars,
+      dropped: chars - search.limits.characters,
+    });
+  if (loaded.size >= maxFiles && remaining && !limited) {
+    search.observed.files += remaining;
+    search.reasons.push({
+      kind: "files",
+      limit: maxFiles,
+      observed: loaded.size + remaining,
+      dropped: remaining,
+    });
+  }
+  search.truncated = search.reasons.length > 0;
+  search.outcome = result.found
+    ? "candidate"
+    : errors.length || partial.length
+      ? "incomplete"
+      : !result.starts || !result.ends
+        ? "unresolved_endpoint"
+        : search.truncated
+          ? "truncated"
+          : "no_match";
   return {
     ref,
     from,

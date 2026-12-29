@@ -1,6 +1,7 @@
 // All transitions require a parsed call site. Class-name heuristics are only
 // used by the loader, never as proof of an edge.
-import { assess } from "./flow.js";
+import { searchBudget } from "./budget.js";
+import { assess, contextKey, flowEngine } from "./flow.js";
 import { resolver } from "./types.js";
 const words = (s) =>
   s
@@ -21,9 +22,13 @@ export function explore({
   line,
   toLine,
   depth = 55,
+  limits,
   want,
 }) {
   const metadata = new WeakMap();
+  const budget = searchBudget(depth, limits);
+  const flow = flowEngine(metadata, defs, envs, budget);
+
   const types = resolver(defs, envs);
   const starts = defs
     .filter(
@@ -72,7 +77,7 @@ export function explore({
     suffix = new Map(),
     back = [...ends];
   for (const d of ends) reverse.set(d, 0);
-  for (let i = 0; i < back.length && i < 2500; i++) {
+  for (let i = 0; i < back.length && i < budget.limits.reverse; i++) {
     const target = back[i];
     for (const { d, c } of byName.get(target.name) || []) {
       if (c.arity !== target.arity || reverse.has(d) || c.exceptional) continue;
@@ -117,6 +122,7 @@ export function explore({
       metadata.set(suffix.get(d)[0], { d, c, target });
     }
   }
+  budget.allow("reverse", back.length);
   const backwardsNames = new Set(back.map((x) => x.name));
   const queue = [],
     seen = new Set(),
@@ -130,38 +136,65 @@ export function explore({
     );
   const signature = (t, c) =>
     types.methods.get(t + "." + c.name + "/" + c.arity) || [];
+  let attempted = 0,
+    merged = 0,
+    infeasible = 0;
+  function enqueue(entry) {
+    attempted++;
+    if (attempted <= budget.limits.queue) queue.push(entry);
+  }
   for (const d of starts.filter((x) => x.arity === starts[0]?.arity))
-    queue.push({ d, path: [] });
+    enqueue({ d, path: [], parent: flow.initial });
   let best,
     meet = false;
-  for (let i = 0; i < queue.length && seen.size < 12000; i++) {
-    const { d, path, code, item } = queue[i];
-    const k = descriptor(d) + ":" + (code || "") + ":" + (item?.type || "");
-    if (seen.has(k)) continue;
+  for (let i = 0; i < queue.length; i++) {
+    const { d, path, code, item, parent } = queue[i];
+    if (best && path.length >= best.edges.length) break;
+    const current = path.length ? flow.advance(parent, path.at(-1)) : parent;
+    queue[i] = null;
+    if (!current) {
+      infeasible++;
+      continue;
+    }
+    const k = JSON.stringify([
+      descriptor(d),
+      code,
+      item?.type,
+      contextKey(current.states),
+    ]);
+    if (seen.has(k)) {
+      merged++;
+      continue;
+    }
+    if (!budget.allow("visited", seen.size + 1)) break;
     seen.add(k);
-    if (!code && suffix.has(d) && path.length + suffix.get(d).length <= depth) {
+    if (
+      !code &&
+      suffix.has(d) &&
+      path.length + suffix.get(d).length <= budget.limits.depth
+    ) {
       const tail = suffix.get(d);
       if (
         tail.length &&
         (!best || best.edges.length > path.length + tail.length)
       ) {
-        const checked = assess([...path, ...tail], metadata, defs, envs);
-        if (checked) {
-          best = { found: true, ...checked };
+        let end = current;
+        for (const edge of tail) {
+          end = flow.advance(end, edge);
+          if (!end) break;
+        }
+        if (end) {
+          budget.allow("depth", path.length + tail.length);
+          best = { found: true, ...assess(end, [...path, ...tail], metadata) };
           meet = true;
         }
       }
     }
-    if (best && path.length >= best.edges.length) break;
     if (goal.has(d) && path.length) {
-      const checked = assess(path, metadata, defs, envs);
-      if (checked) {
-        best = { found: true, ...checked };
-        break;
-      }
-      continue;
+      best = { found: true, ...assess(current, path, metadata) };
+      meet = false;
+      break;
     }
-    if (path.length >= depth || queue.length > 55000) continue;
     const registered = d.calls.filter((c) => c.factory && !c.exceptional);
     for (const f of registered) {
       // A registration is evidence for both the callback and its container.
@@ -234,7 +267,7 @@ export function explore({
         ? { type: attached.factory, source: attached.source }
         : item;
       function add(target, kind, details = {}, nextCode) {
-        if (target === d || (target.abstract && !goal.has(target))) return;
+        if (target.abstract && !goal.has(target)) return;
         const edge = {
           origin: d.source,
           from: d.key,
@@ -247,13 +280,11 @@ export function explore({
           ...details,
         };
         metadata.set(edge, { d, c, target });
-        // Do not let an unproven interface receiver occupy the visited slot
-        // of a longer path with a concrete object.
-        if (edge.needsBinding && !assess([...path, edge], metadata, defs, envs))
-          return;
+        if (!budget.allow("depth", path.length + 1)) return;
         const priority =
           (reverse.has(target) ? 100 - reverse.get(target) : 0) - target.arity;
         available.push({
+          parent: current,
           d: target,
           path: [...path, edge],
           code: nextCode,
@@ -414,7 +445,14 @@ export function explore({
     const same = new Map();
     for (const state of available) {
       const e = state.path.at(-1),
-        key = e.to + e.definition + e.kind;
+        key = JSON.stringify([
+          e.to,
+          e.definition,
+          e.kind,
+          state.code,
+          state.item?.type,
+          e.needsBinding,
+        ]);
       if (!same.has(key)) same.set(key, []);
       same.get(key).push(e);
     }
@@ -424,23 +462,33 @@ export function explore({
           const alternatives = group
             .map((other) => other.site)
             .filter((x) => x !== e.site);
-          if (alternatives.length) {
-            e.otherSites = alternatives;
-            metadata.get(e).options = group;
-          }
+          if (alternatives.length) e.otherSites = alternatives;
+          metadata.get(e).options = group;
         }
-    queue.push(
-      ...available.sort(
-        (a, b) =>
-          b.priority - a.priority ||
-          (a.d === b.d
-            ? Number(b.path.at(-1).site.split("#")[1]) -
-              Number(a.path.at(-1).site.split("#")[1])
-            : 0),
-      ),
-    );
+    const grouped = new Set();
+    for (const state of available.sort(
+      (a, b) =>
+        b.priority - a.priority ||
+        (a.d === b.d
+          ? Number(b.path.at(-1).site.split("#")[1]) -
+            Number(a.path.at(-1).site.split("#")[1])
+          : 0),
+    )) {
+      const group = metadata.get(state.path.at(-1)).options;
+      if (group && grouped.has(group)) continue;
+      if (group) grouped.add(group);
+      enqueue(state);
+    }
   }
+  budget.allow("queue", attempted);
+  const search = {
+    ...budget.summary(),
+    enqueued: queue.length,
+    merged,
+    infeasible,
+  };
   return {
+    search,
     ...(best || { found: false, edges: [] }),
     visited: seen.size,
     reverseVisited: reverse.size,

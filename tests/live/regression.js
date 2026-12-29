@@ -41,6 +41,11 @@ try {
       try {
         verify(v, i);
         verifyBranches(v, i);
+        if (v.search?.outcome !== "candidate" || v.search.truncated)
+          throw Error(
+            "Missing or truncated search diagnostics: " +
+              JSON.stringify(v.search?.reasons),
+          );
         if (v.errors.length || v.partial.length)
           throw Error("File or parse warnings");
       } catch (e) {

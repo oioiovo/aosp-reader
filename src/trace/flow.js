@@ -292,38 +292,60 @@ function apply(s, edge, info, defs, ctors) {
     cost,
   };
 }
-export function assess(edges, metadata, defs, envs) {
+// Only retain facts relevant to subsequent feasibility, never the call history.
+// Preserve constructor fields as they can carry guards across multiple calls.
+function factKey(v, depth = 0) {
+  if (v?.literal !== undefined) return v.literal;
+  if (!v?.allocation) return null;
+  return [
+    v.type,
+    v.site || v.line,
+    depth < 7
+      ? Object.entries(v.fields).map(([k, x]) => [k, factKey(x, depth + 1)])
+      : null,
+  ];
+}
+export function contextKey(states) {
+  const keys = states.map((s) =>
+    JSON.stringify(
+      [...s.bindings]
+        .map(([k, v]) => [k, factKey(v)])
+        .filter(([, v]) => v !== null),
+    ),
+  );
+  return JSON.stringify([...new Set(keys)].sort());
+}
+export function flowEngine(metadata, defs, envs, budget) {
   const constructors = envs.flatMap((e) => e.constructors || []);
-  let states = [{ cost: 0, edges: [], bindings: new Map(), stores: [] }];
-  let discarded = 0;
-  const graphs = new Set();
-  for (const edge of edges) {
+  const initial = {
+    states: [{ cost: 0, edges: [], bindings: new Map(), stores: [] }],
+    discarded: 0,
+  };
+  function advance(previous, edge) {
     const info = metadata.get(edge);
-    if (!info) return null;
-    const options = info.options || [edge];
     const next = [];
-    for (const opt of options) {
+    let discarded = previous.discarded;
+    for (const opt of info.options || [edge]) {
       const data = metadata.get(opt);
-      graphs.add(data.d);
-      for (const state of states) {
+      for (const state of previous.states) {
         const result = apply(state, opt, data, defs, constructors);
         if (result) next.push(result);
         else discarded++;
       }
     }
-    if (!next.length) {
-      if (process.env.AOSP_TRACE_DEBUG)
-        console.error(
-          "rejected",
-          edge.from,
-          edge.site.split("#").at(-1),
-          edge.kind,
-          edge.to,
-        );
-      return null;
-    }
-    states = next.sort((a, b) => a.cost - b.cost).slice(0, 24);
+    if (!next.length) return null;
+    budget.allow("states", next.length);
+    return {
+      states: next
+        .sort((a, b) => a.cost - b.cost)
+        .slice(0, budget.limits.states),
+      discarded,
+    };
   }
+  return { initial, advance };
+}
+export function assess({ states, discarded }, edges, metadata) {
+  const graphs = new Set(edges.map((e) => metadata.get(e).d));
   const selected = states[0];
   const decisions = [];
   for (const [i, e] of selected.edges.entries()) {

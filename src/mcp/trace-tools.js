@@ -91,7 +91,7 @@ export function diagram(rows, format) {
 export function registerTrace(tool, base) {
   tool(
     "auto_trace",
-    "Discover Java/AIDL sources and trace between two methods. Inspect guards, objects, evidence, confidence and decisions. Static candidates only. Android 14 by default. Qualify at least one Class.method. A bare method inherits the other class.",
+    "Discover Java/AIDL sources and trace between two methods. Inspect guards, objects, evidence, confidence and decisions. Check search.truncated and search.reasons before interpreting a miss. Static candidates only. Android 14 by default. Qualify at least one Class.method. A bare method inherits the other class.",
     {
       from: endpoint,
       to: endpoint,

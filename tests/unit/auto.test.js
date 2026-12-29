@@ -52,3 +52,33 @@ test("automatic discovery from unrelated Java classes; excludes catch block", as
   });
   assert.equal(no.found, false);
 });
+
+test("two endpoints alone distinguish truncation, missing endpoints and no match", async (t) => {
+  const chain = Array.from(
+    { length: 56 },
+    (_, i) => "void n" + i + "(){n" + (i + 1) + "();}",
+  ).join("\n");
+  const java =
+    "class LongChain {\n" + chain + "\nvoid n56(){} void unreachable(){} }";
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (u) =>
+      new Response(
+        u.endsWith("format=JSON")
+          ? JSON.stringify({ entries: [{ name: "LongChain.java" }] })
+          : Buffer.from(java).toString("base64"),
+      ),
+  );
+  const check = (to) => automatic({ from: "LongChain.n0", to });
+  const clipped = await check("n56");
+  assert.deepEqual(clipped.partial, []);
+  assert.equal(clipped.search.outcome, "truncated");
+  assert.equal(clipped.search.reasons[0].kind, "depth");
+  assert.equal(clipped.search.reasons[0].observed, 56);
+  assert.equal((await check("n55")).search.outcome, "candidate");
+  assert.equal((await check("missing")).search.outcome, "unresolved_endpoint");
+  const no = await automatic({ from: "LongChain.n56", to: "unreachable" });
+  assert.equal(no.search.outcome, "no_match");
+  assert.equal(no.search.truncated, false);
+});
