@@ -1,6 +1,6 @@
 {
   "name": "aosp-reader",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,8 @@
     "test:live": "node tests/live/smoke.js",
     "test:trace": "node tests/live/trace-live.js",
     "test:auto": "node tests/live/auto-live.js",
-    "test:flows": "node tests/live/regression.js"
+    "test:flows": "node tests/live/regression.js",
+    "test:feedback": "node tests/live/feedback.js"
   },
   "dependencies": {
     "@ast-grep/lang-cpp": "^0.0.7",

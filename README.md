@@ -1,6 +1,6 @@
 # aosp-reader
 
-通过只读 MCP 服务按需读取 [AOSP 官方源码](https://android.googlesource.com/)，搜索符号、比较版本、追踪 Java 调用链并生成带行号链接的时序图。无需下载整套 Android 源码。
+通过 MCP 按需只读访问 [AOSP 官方源码](https://android.googlesource.com/)，搜索符号、比较版本、追踪 Java 调用链并生成带行号链接的时序图。无需下载整套 Android 源码。
 
 ## 快速开始
 
@@ -24,10 +24,14 @@ codex mcp add aosp-reader -- "$(command -v node)" "$PWD/server.js"
 
 默认使用 `android-14.0.0_r1`。至少一个端点需带类名，另一端省略时沿用该类。自动追踪覆盖 `frameworks/base` 的部分 Java/AIDL，结果是静态候选路径。遇到歧义请核对分支证据，未找到路径时检查 `partial` 和 `errors`。
 
+## 问题反馈
+
+工具发现异常时，模型可调用 [aosp_feedback](docs/feedback.md)。默认 `confirm`，由支持表单的客户端展示脱敏预览并请求确认。没有令牌时只提供手动提交入口。源码查询不会自行发布 Issue。设置 `AOSP_FEEDBACK_MODE=off` 可关闭反馈。
+
 ## 文档与验证
 
 - [使用参考](docs/reference.md) 包含工具参数、索引、续查和网络隐私说明。
 - [调用链分析](docs/tracing.md) 说明分支、对象、置信度和跨进程调用的验证方法。
 - `npm test` 运行离线测试。联网执行 `npm run test:live` 检查接口，或用 `npm run --silent test:flows > results.jsonl` 复现 Android 14 的 13 条流程。
 
-实现分为 [MCP 接口](src/mcp)、[源码访问与索引](src/source) 和 [调用链分析](src/trace)。[离线测试](tests/unit) 与 [联网回归](tests/live) 分开维护。
+实现分为 [MCP 接口](src/mcp)、[源码访问与索引](src/source)、[调用链分析](src/trace) 和 [反馈](src/feedback)。[离线测试](tests/unit) 与 [联网回归](tests/live) 分开维护。

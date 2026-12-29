@@ -20,7 +20,14 @@ import {
 import { lookup } from "../source/indexer.js";
 import { literal, search } from "../source/search.js";
 import { analyze } from "../source/syntax.js";
-const server = new McpServer({ name: "aosp-reader", version: "1.4.0" });
+import { contexts, version } from "../feedback/context.js";
+import { registerFeedback, instructions } from "./feedback-tools.js";
+const store = contexts();
+const enabled = process.env.AOSP_FEEDBACK_MODE !== "off";
+const server = new McpServer(
+  { name: "aosp-reader", version },
+  enabled ? { instructions } : {},
+);
 const path = z
   .string()
   .min(1)
@@ -67,12 +74,35 @@ function tool(name, description, inputSchema, run) {
           ),
         ]);
         const result = await context.run(signal, () => run(args));
-        return { content: [{ type: "text", text: JSON.stringify(result) }] };
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                enabled &&
+                  result &&
+                  !Array.isArray(result) &&
+                  typeof result === "object"
+                  ? { ...result, ...store.record(name, args, result) }
+                  : result,
+              ),
+            },
+          ],
+        };
       } catch (e) {
+        const meta = enabled ? store.record(name, args, null, e) : null;
         return {
           isError: true,
+          ...(meta ? { _meta: meta } : {}),
           content: [
-            { type: "text", text: e.message + " " + (e.cause?.message || "") },
+            {
+              type: "text",
+              text:
+                e.message +
+                " " +
+                (e.cause?.message || "") +
+                (meta ? "\n" + JSON.stringify(meta) : ""),
+            },
           ],
         };
       }
@@ -365,4 +395,5 @@ tool(
   },
 );
 registerTrace(tool, base);
+registerFeedback(server, store);
 await server.connect(new StdioServerTransport());
