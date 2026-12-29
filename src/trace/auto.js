@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { context, tree, url, file, revision } from "./gitiles.js";
+import { context, tree, url, file, revision } from "../source/gitiles.js";
 import { parseJava, aidl } from "./graph.js";
 import { explore } from "./paths.js";
 const core = "core/java/android/app";

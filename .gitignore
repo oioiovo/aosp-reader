@@ -4,3 +4,6 @@ node_modules/
 *.log
 .DS_Store
 coverage/
+
+/results.jsonl
+/report.md

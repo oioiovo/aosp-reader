@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { analyze } from "./syntax.js";
+import { analyze } from "../../src/source/syntax.js";
 for (const [p, s] of [
   ["a.java", "class A{void foo(){b();}}"],
   ["b.kt", "class A { fun foo() { a.b() }\n}"],

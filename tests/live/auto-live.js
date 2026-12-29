@@ -6,7 +6,7 @@ const client = new Client({ name: "trace-check", version: "1" });
 await client.connect(
   new StdioClientTransport({
     command: process.execPath,
-    args: [fileURLToPath(new URL("./server.js", import.meta.url))],
+    args: [fileURLToPath(new URL("../../server.js", import.meta.url))],
   }),
 );
 try {

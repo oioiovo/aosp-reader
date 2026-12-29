@@ -1,8 +1,8 @@
 import { constructorFields } from "./cfg.js";
-import "./syntax.js";
+import "../source/syntax.js";
 import { environment, resolver } from "./types.js";
 import { parse } from "@ast-grep/napi";
-import { file, url, locate } from "./gitiles.js";
+import { file, url, locate } from "../source/gitiles.js";
 const named = (n) =>
   n?.children().filter((t) => t.isNamed() && !t.kind().endsWith("_comment")) ||
   [];

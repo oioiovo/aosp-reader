@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { automatic } from "./auto.js";
-import { parseJava } from "./graph.js";
-import { resolver } from "./types.js";
+import { automatic } from "../../src/trace/auto.js";
+import { parseJava } from "../../src/trace/graph.js";
+import { resolver } from "../../src/trace/types.js";
 test("resolve fields, chained returns, shadowing, parameters, inherited fields", () => {
   const src = `class Base { Wheel wheel; }
  class Car extends Base {

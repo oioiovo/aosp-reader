@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import assert from "node:assert/strict";
@@ -11,7 +12,7 @@ try {
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: ["server.js"],
+      args: [fileURLToPath(new URL("../../server.js", import.meta.url))],
     }),
   );
   console.log((await client.listTools()).tools.map((t) => t.name));

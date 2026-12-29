@@ -5,11 +5,11 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test auto.test.js flow.test.js generic.test.js graph.test.js offline.test.js syntax.test.js",
-    "test:live": "node test.js",
-    "test:trace": "node trace-live.js",
-    "test:auto": "node auto-live.js",
-    "test:flows": "node regression.js"
+    "test": "node --test \"tests/unit/*.test.js\"",
+    "test:live": "node tests/live/smoke.js",
+    "test:trace": "node tests/live/trace-live.js",
+    "test:auto": "node tests/live/auto-live.js",
+    "test:flows": "node tests/live/regression.js"
   },
   "dependencies": {
     "@ast-grep/lang-cpp": "^0.0.7",

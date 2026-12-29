@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseJava, aidl } from "./graph.js";
-import { explore } from "./paths.js";
+import { parseJava, aidl } from "../../src/trace/graph.js";
+import { explore } from "../../src/trace/paths.js";
 function check(text, from, to, contract = "") {
   const { defs, env } = parseJava("source.java", text);
   return explore({

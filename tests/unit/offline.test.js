@@ -8,9 +8,9 @@ import {
   resolve,
   file,
   manifest,
-} from "./gitiles.js";
-import { literal, search } from "./search.js";
-import { lookup } from "./indexer.js";
+} from "../../src/source/gitiles.js";
+import { literal, search } from "../../src/source/search.js";
+import { lookup } from "../../src/source/indexer.js";
 test("path validation and encoding", () => {
   for (const p of ["..", "a/./b", "a/../b", "/foo", "a//b", "a\\b", "a\n"])
     assert.throws(() => safe(p));

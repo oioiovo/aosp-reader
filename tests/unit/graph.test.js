@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { build, route } from "./graph.js";
-import { diagram, citations } from "./trace-tools.js";
+import { build, route } from "../../src/trace/graph.js";
+import { diagram, citations } from "../../src/mcp/trace-tools.js";
 const g = build([
   {
     source: "A.java",

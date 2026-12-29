@@ -1,8 +1,8 @@
-import { automatic } from "./auto.js";
+import { automatic } from "../trace/auto.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { loadGraph, route } from "./graph.js";
-import { file, locate, url } from "./gitiles.js";
+import { loadGraph, route } from "../trace/graph.js";
+import { file, locate, url } from "../source/gitiles.js";
 const saved = new Map();
 const ident = z
   .string()
