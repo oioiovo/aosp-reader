@@ -33,5 +33,6 @@ codex mcp add aosp-reader -- "$(command -v node)" "$PWD/server.js"
 - [使用参考](docs/reference.md) 包含工具参数、索引、续查和网络隐私说明。
 - [调用链分析](docs/tracing.md) 说明分支、对象、置信度和跨进程调用的验证方法。
 - `npm test` 运行离线测试。联网执行 `npm run test:live` 检查接口，或用 `npm run --silent test:extended > results.jsonl` 复现 [Android 14 的 28 条流程](docs/regression-1.6.0.md)。
+- [v1.6.1 冻结引擎评测](docs/regression-1.6.1.md) 包含 Android 14 新增 30 条盲测、30 条配对反例、100 组随机重命名和性能基线。
 
 实现分为 [MCP 接口](src/mcp)、[源码访问与索引](src/source)、[调用链分析](src/trace) 和 [反馈](src/feedback)。[离线测试](tests/unit) 与 [联网回归](tests/live) 分开维护。

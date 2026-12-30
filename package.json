@@ -1,6 +1,6 @@
 {
   "name": "aosp-reader",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,7 +11,9 @@
     "test:auto": "node tests/live/auto-live.js",
     "test:flows": "node tests/live/regression.js",
     "test:feedback": "node tests/live/feedback.js",
-    "test:extended": "node tests/live/regression.js --extended"
+    "test:extended": "node tests/live/regression.js --extended",
+    "bench:android": "node tests/benchmark/live.js",
+    "bench:synthetic": "node tests/benchmark/synthetic.js"
   },
   "dependencies": {
     "@ast-grep/lang-cpp": "^0.0.7",
