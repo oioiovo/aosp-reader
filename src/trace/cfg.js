@@ -167,6 +167,7 @@ export function compile(d) {
     const base = { line: line(n), pos: start(n), block };
     if (n.kind() === "method_invocation") {
       calls.push({
+        ast: n,
         ...base,
         name: field(n, "name"),
         receiver: field(n, "object"),
@@ -230,6 +231,7 @@ export function compile(d) {
     return [...out][0];
   }
   const graph = {
+    body: method.field("body"),
     reaching,
     nodes,
     entry,

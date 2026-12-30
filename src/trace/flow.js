@@ -1,3 +1,4 @@
+import { inspect } from "./feasibility.js";
 import { compile } from "./cfg.js";
 const line = (site) => Number(site.split("#").pop());
 const strip = (s) =>
@@ -121,7 +122,7 @@ function dispatchEvidence(g, call, d, defs) {
   }
   return stores;
 }
-function apply(s, edge, info, defs, ctors) {
+function apply(s, edge, info, defs, ctors, methods) {
   const { d, c, target } = info;
   const g = compile(d);
   const call =
@@ -135,6 +136,8 @@ function apply(s, edge, info, defs, ctors) {
       cost: s.cost + 4,
     };
   if (!g.live.has(call.block)) return null;
+  const prefix = inspect(g, call, d, target, methods, s.bindings);
+  if (!prefix) return null;
   const { value, evaluate } = facts(g, call, s.bindings, ctors);
   let cost = s.cost;
   const guards = [];
@@ -152,6 +155,10 @@ function apply(s, edge, info, defs, ctors) {
   }
   const argValues = call.args.map((x) => value(x));
   const binding = new Map();
+  if (prefix.carry)
+    for (const [key, v] of prefix.fields)
+      if (typeof v === "boolean" || Number.isInteger(v))
+        binding.set("this." + key, { literal: String(v) });
   const params = compile(target)?.params || [];
   if (
     !["message", "binder-native", "transaction", "callback"].includes(edge.kind)
@@ -315,7 +322,7 @@ export function contextKey(states) {
   );
   return JSON.stringify([...new Set(keys)].sort());
 }
-export function flowEngine(metadata, defs, envs, budget) {
+export function flowEngine(metadata, defs, envs, budget, methods) {
   const constructors = envs.flatMap((e) => e.constructors || []);
   const initial = {
     states: [{ cost: 0, edges: [], bindings: new Map(), stores: [] }],
@@ -328,7 +335,7 @@ export function flowEngine(metadata, defs, envs, budget) {
     for (const opt of info.options || [edge]) {
       const data = metadata.get(opt);
       for (const state of previous.states) {
-        const result = apply(state, opt, data, defs, constructors);
+        const result = apply(state, opt, data, defs, constructors, methods);
         if (result) next.push(result);
         else discarded++;
       }

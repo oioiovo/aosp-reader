@@ -35,9 +35,8 @@ export function explore({
 }) {
   const metadata = new WeakMap();
   const budget = searchBudget(depth, limits);
-  const flow = flowEngine(metadata, defs, envs, budget);
-
   const types = resolver(defs, envs);
+  const flow = flowEngine(metadata, defs, envs, budget, types.methods);
   const starts = defs
     .filter(
       (d) =>

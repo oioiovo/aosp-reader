@@ -94,6 +94,10 @@ export function environment(root) {
   }
   function infer(obj, m, d) {
     if (!obj) return d.owner;
+    if (obj.kind() === "decimal_integer_literal")
+      return /[lL]$/.test(obj.text()) ? "long" : "int";
+    if (obj.kind() === "string_literal") return "String";
+    if (["true", "false"].includes(obj.kind())) return "boolean";
     const raw = obj.text();
     if (raw === "this") return d.owner;
     if (raw === "super") return parents.get(d.owner);
