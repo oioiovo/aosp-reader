@@ -1,3 +1,4 @@
+import { extra } from "./extended.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { verify, verifyBranches } from "./verify.js";
@@ -27,6 +28,7 @@ const pairs = [
   ["ContextImpl.sendBroadcast", "BroadcastReceiver.onReceive"],
   ["startActivity", "Activity.onCreate"],
 ];
+if (process.argv.includes("--extended")) pairs.push(...extra);
 try {
   for (const [i, [from, to]] of pairs.entries()) {
     try {

@@ -28,7 +28,7 @@ test("automatic discovery from unrelated Java classes; excludes catch block", as
     "Page.java": "class Page{void open(){}}",
   };
   t.mock.method(globalThis, "fetch", async (u) => {
-    if (u.endsWith("format=JSON"))
+    if (u.includes("format=JSON"))
       return new Response(
         JSON.stringify({
           entries: Object.keys(files).map((name) => ({ name })),
@@ -65,7 +65,7 @@ test("two endpoints alone distinguish truncation, missing endpoints and no match
     "fetch",
     async (u) =>
       new Response(
-        u.endsWith("format=JSON")
+        u.includes("format=JSON")
           ? JSON.stringify({ entries: [{ name: "LongChain.java" }] })
           : Buffer.from(java).toString("base64"),
       ),

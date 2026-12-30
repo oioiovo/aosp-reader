@@ -1,3 +1,10 @@
+import {
+  dispatchIndex,
+  payloadFor,
+  matchesPayload,
+  switchCode,
+} from "./dispatch.js";
+import { consumesMessage, binderCandidates } from "./platform.js";
 // All transitions require a parsed call site. Class-name heuristics are only
 // used by the loader, never as proof of an edge.
 import { searchBudget } from "./budget.js";
@@ -23,6 +30,7 @@ export function explore({
   toLine,
   depth = 55,
   limits,
+  allEntries = false,
   want,
 }) {
   const metadata = new WeakMap();
@@ -46,10 +54,10 @@ export function explore({
     .sort((a, b) => a.arity - b.arity);
   const goal = new Set(ends);
   const keywords = new Set(words(from + "." + to).filter((w) => w.length >= 3));
-  const rank = (s) => words(s).filter((w) => keywords.has(w)).length * 48;
-  const factoryTypes = new Set(
-    defs.flatMap((d) => d.calls.filter((c) => c.factory).map((c) => c.factory)),
-  );
+  const rank = (s) => words(s).filter((w) => keywords.has(w)).length * 65;
+  const goalWords = new Set(words(to.split(".")[0]));
+  const similarity = (t) => (words(t).some((w) => goalWords.has(w)) ? 95 : 0);
+  const { registrations, factoryTypes, scheduled } = dispatchIndex(defs, types);
   const messages = new Map(),
     byName = new Map(),
     subtypes = new Map();
@@ -66,7 +74,7 @@ export function explore({
       byName.get(c.name).push({ d, c });
     }
     for (const x of d.cases)
-      if (/^(handleMessage|dispatchMessage)$/.test(d.name)) {
+      if (consumesMessage(d.name)) {
         if (!messages.has(x.code)) messages.set(x.code, []);
         messages.get(x.code).push({ d, x });
       }
@@ -128,7 +136,7 @@ export function explore({
     seen = new Set(),
     frontier = new Map();
   const request = (t, score) => {
-    if (t && /^[A-Z][\w$]*$/.test(t)) want(t, score + rank(t));
+    if (t && /^[A-Z][\w$]*$/.test(t)) want(t, score + rank(t) + similarity(t));
   };
   const interfaceFor = (t, c) =>
     contracts.find(
@@ -143,12 +151,14 @@ export function explore({
     attempted++;
     if (attempted <= budget.limits.queue) queue.push(entry);
   }
-  for (const d of starts.filter((x) => x.arity === starts[0]?.arity))
+  for (const d of starts.filter(
+    (x) => allEntries || x.arity === starts[0]?.arity,
+  ))
     enqueue({ d, path: [], parent: flow.initial });
   let best,
     meet = false;
   for (let i = 0; i < queue.length; i++) {
-    const { d, path, code, item, parent } = queue[i];
+    const { d, path, code, item, parent, instance } = queue[i];
     if (best && path.length >= best.edges.length) break;
     const current = path.length ? flow.advance(parent, path.at(-1)) : parent;
     queue[i] = null;
@@ -160,6 +170,9 @@ export function explore({
       descriptor(d),
       code,
       item?.type,
+      item?.container,
+      item?.fields,
+      instance,
       contextKey(current.states),
     ]);
     if (seen.has(k)) {
@@ -195,11 +208,11 @@ export function explore({
       meet = false;
       break;
     }
-    const registered = d.calls.filter((c) => c.factory && !c.exceptional);
+    const registered = registrations.get(d) || [];
     for (const f of registered) {
       // A registration is evidence for both the callback and its container.
-      request(f.factory, 240);
-      request(types.resolve(f.expr), 240);
+      request(f.factory, 330);
+      request(types.resolve(f.expr), 330);
     }
     const available = [];
     for (const c of d.calls) {
@@ -236,16 +249,15 @@ export function explore({
       )
         t = d.outer;
       const score =
-        (c.argumentNames?.some((n) => registered.some((f) => f.receiver === n))
-          ? 175
+        (c.argumentNames?.some((n) =>
+          registered.some((f) => f.receiver === n && f.offset < c.offset),
+        )
+          ? 430
           : 0) +
         (backwardsNames.has(c.name) ? 75 : 0) +
         rank(c.name) +
-        (/^(start|dispatch|send|schedule|handle|exec|perform|resume|attach|enqueue|deliver|process|invoke|call|bring|bind|post|launch)/.test(
-          c.name,
-        )
-          ? 42
-          : 0) +
+        (c.argumentNames?.some((n) => n && d.formals.includes(n)) ? 65 : 0) +
+        (c.arity > 1 ? 35 : 0) +
         Math.min(path.length, 20);
       if (!t) {
         let x = c.expr;
@@ -256,16 +268,27 @@ export function explore({
         }
         continue;
       }
-      const attached = registered.find(
-        (f) =>
-          f.receiver &&
-          c.argumentNames?.includes(f.receiver) &&
-          Number(f.source.split("#").at(-1)) <=
-            Number(c.source.split("#").at(-1)),
-      );
-      const nextItem = attached
-        ? { type: attached.factory, source: attached.source }
-        : item;
+      const nextItem = payloadFor(registered, c, item);
+      const assignedType = types.bindings.get(d.owner + "." + c.receiver);
+      // A field allocation is direct evidence even if its implementation
+      // name has no lexical overlap with the interface.
+      if (
+        assignedType &&
+        assignedType !== t &&
+        !classes.has(assignedType) &&
+        types.methods
+          .get(t + "." + c.name + "/" + c.arity)
+          ?.some((x) => x.abstract)
+      )
+        request(assignedType, 400);
+      const bound =
+        assignedType && types.supers(assignedType).has(t)
+          ? assignedType
+          : (!c.receiver || c.receiver === "this") &&
+              instance &&
+              types.lineage(instance).includes(t)
+            ? instance
+            : undefined;
       function add(target, kind, details = {}, nextCode) {
         if (target.abstract && !goal.has(target)) return;
         const edge = {
@@ -285,13 +308,18 @@ export function explore({
           (reverse.has(target) ? 100 - reverse.get(target) : 0) - target.arity;
         available.push({
           parent: current,
+          instance: bound,
           d: target,
           path: [...path, edge],
-          code: nextCode,
+          code: nextCode ?? switchCode(target, c),
           item: nextItem,
           priority,
         });
       }
+      const task = scheduled.get(
+        c.source.split("#")[0] + "#" + c.scheduleOffset,
+      );
+      if (task) add(task, "callback", { scheduler: c.name });
       if (c.code) {
         const handlers = messages.get(c.code) || [];
         for (const { d: h, x } of handlers) {
@@ -327,7 +355,7 @@ export function explore({
       const contract = interfaceFor(t, c);
       if (contract) {
         const impls = subtypes.get(t + ".Stub") || [];
-        if (!impls.length) request(t.slice(1) + "Service", 240);
+        if (!impls.length) request(binderCandidates(t)[0], 240);
         for (const cls of impls)
           for (const target of signature(cls, c))
             add(target, "binder", {
@@ -337,33 +365,55 @@ export function explore({
             });
         continue;
       }
+      if (
+        !classes.has(t) &&
+        code &&
+        item &&
+        c.receiver !== t &&
+        c.argumentNames?.some(Boolean)
+      )
+        request(t, 310);
+      if (!classes.has(t) && subtypes.has(t + ".Stub")) request(t, 520);
+
       if (!classes.has(t))
         request(
           t,
           score +
-            (/^(schedule|resume|bring|dispatch|deliver|enqueue|exec|start)/.test(
-              c.name,
-            )
-              ? 105
-              : 0) +
+            (c.receiver === t ? -100 : 0) +
+            (c.arity >= 3 ? 40 : 0) +
             (/^I[A-Z]/.test(t) ? 42 : 0),
         );
+      if (bound && bound !== t && signature(bound, c).length) {
+        for (const target of signature(bound, c))
+          add(target, "virtual", { base: t, implementation: bound });
+        continue;
+      }
       let targets = [];
       for (const cls of types.lineage(t)) {
         targets = signature(cls, c);
         if (targets.length) break;
         if (cls !== t) request(cls, score + 40);
       }
+      if (!targets.length && types.parents.has(t))
+        request(
+          types.parents.get(t),
+          item && c.arity ? 510 : d.owner === t && c.arity ? 215 : score + 40,
+        );
       if (targets.length === 0 && classes.has(t) && t !== d.owner)
         frontier.set(t + "." + c.name, c.source);
+      const carriedTarget =
+        matchesPayload(item, d, c, t, types) && signature(item.type, c).length;
       const virtual =
         c.receiver &&
         c.receiver !== "this" &&
         c.receiver !== "super" &&
         c.receiver !== t;
       if (
-        !(item && c.name === "execute") &&
-        (virtual || d.name === "onTransact") &&
+        !carriedTarget &&
+        (virtual ||
+          d.name === "onTransact" ||
+          (targets.some((x) => x.abstract) &&
+            (!c.receiver || c.receiver === "this"))) &&
         (!targets.length ||
           targets.some((x) => x.abstract) ||
           types.interfaces.has(t) ||
@@ -411,16 +461,10 @@ export function explore({
       }
       // Match legacy Java Binder contracts via implements and the Native base class.
       if (/^I[A-Z]/.test(t) && classes.has(t))
-        request(t.slice(1) + "Native", 115);
-      if (!item && c.name === "execute" && targets.some((x) => x.abstract))
-        continue;
-      if (
-        item &&
-        c.name === "execute" &&
-        types.lineage(item.type).includes(t)
-      ) {
+        request(binderCandidates(t)[1], 115);
+      if (carriedTarget) {
         for (const target of signature(item.type, c))
-          add(target, "transaction", {
+          add(target, item.fields ? "callback" : "transaction", {
             factory: item.source,
             callback: item.type,
           });

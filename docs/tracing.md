@@ -10,9 +10,9 @@
 
 默认 android-14.0.0_r1。推荐两个端点均写 Class.method。单个裸方法名沿用另一个端点的类名，两个都省略类名会提示歧义。可选 ref、line、toLine 用来固定版本、入口与终点重载。成功返回 found、edges、traceId，可继续用 aosp_cite 和 aosp_diagram。每条边含调用行 site、目标 definition、静态接收者类型 inferred，跨边界会附 AIDL、消息常量或回调装入位置。使用 `node tests/live/auto-live.js > report.md` 可复现联网验证，诊断输出写到 stderr。
 
-### 复现 13 条 Android 14 回归
+### 复现 Android 14 回归
 
-在项目目录执行 `node tests/live/regression.js > results.jsonl`。每次只传 from 和 to，依次使用同一进程的内存缓存。进度输出到 stderr，失败时退出码非零。tests/live/verify.js 仅用于评估，服务端不加载测试用例、预期节点或源码行号。公开接口可能限流，工具等待后重试，持续失败会标记 errors。
+在项目目录执行 `npm run --silent test:extended > results.jsonl` 验证 [28 条流程](regression-1.6.0.md)，或执行 `npm run test:flows` 仅验证最初的 13 条。每次只传 from 和 to，依次使用同一进程的内存缓存。进度输出到 stderr，失败时退出码非零。tests/live/verify.js 仅用于评估，服务端不加载测试用例、预期节点或源码行号。公开接口可能限流，工具等待后重试，持续失败会标记 errors。
 
 ### 分支与置信度
 
@@ -35,11 +35,17 @@
 
 ### 自动查找如何工作
 
-1. 在 platform/frameworks/base 中索引 8 个常用包的文件名，包含 app、servertransaction、os、content、view、internal/policy、server/am 和 server/wm。根据 Java import 补充候选，按声明、可达调用、接口名及方法词汇排序。名字只影响搜索优先级。
+1. [目录发现](../src/trace/catalog.js) 从 Gitiles 递归读取 `frameworks/base` 下 core/java、services、apex、media/java 的文件名和路径。找不到端点时，按类名中的词匹配其他顶层目录。对固定标签也读取 manifest，最多再查询三个匹配的 packages/modules 项目，遵循其 revision。只按需读取 Java 和 AIDL 正文，不拉取完整仓库。discovery.roots 列出查过的根，classes 是短文件名去重数。目录索引和 manifest 不计入 44 个源码文件预算。
 2. 从起点正向扩展。解析作用域、局部变量、参数、外部类、字段、返回类型、继承与接口。识别部分字段赋值和嵌套类。反向从终点沿已加载的可确定直接调用建立路径后缀，再与正向搜索相接。reverseVisited 表示反向访问方法数，meet 表示采用后缀。
-3. Binder 识别使用 AIDL 与 Stub，或手写 Proxy 与同一 Java 文件内共享接口的 Binder 实现、事务码及 case。Handler 通过消息常量和分支匹配。注册的事务回调需要构造与提交证据。otherSites 表示到同一目标的备选调用位置。
-4. 首选参数最少的入口和普通非异常分支。遇到互斥的重载调用可优先参数较少者。未求解完整的分支条件、对象别名和动态分派。相同短类名、未知 switch 选择器、反射和复杂跨线程调度可能产生漏报或误报。接口回调的静态路径不代表设备实测。仅覆盖 Java/AIDL 的有限范围，未覆盖全部仓库、Kotlin、JNI 与 Native 的自动调用链。
+3. [分派分析](../src/trace/dispatch.js) 根据参数写入字段、后续读取、工厂返回类型和容器提交推导部分回调。直接传给 switch 形参的常量可以选择分支。[平台模型](../src/trace/platform.js) 保留 Handler、调度 API 等约定。Binder 识别使用 AIDL 与 Stub，或手写 Proxy 与同一 Java 文件内共享接口的 Binder 实现、事务码及 case。Handler 通过消息常量和分支匹配。注册的事务回调需要构造与提交证据。otherSites 表示到同一目标的备选调用位置。
+4. 首选参数最少的入口和普通非异常分支。若未命中则尝试其他入口重载，entryFallback 标记采用了扩展搜索，可检查第一条边的 origin 定位实际重载。遇到互斥的重载调用可优先参数较少者。未求解完整的分支条件、对象别名和动态分派。相同短类名、未知 switch 选择器、反射和复杂跨线程调度可能产生漏报或误报。接口回调的静态路径不代表设备实测。仅覆盖 Java/AIDL 的有限范围，未覆盖全部仓库、Kotlin、JNI 与 Native 的自动调用链。
 5. 单次查找最多 44 个文件、1850 万字符、55 层。网络预算 115 秒，客户端建议至少 125 秒。可检查 found、errors、partial、diagnostic 和 files。读取的文件数包含缓存复用和辅助依赖，不等于网络请求数。更精确的文件与分支约束可使用显式 files 模式。
+
+### 泛化范围与限制
+
+搜索优先考虑参数转发、声明类型、反向可达方法、父类、已解析的接口实现和端点词汇重合度，不使用固定的业务动词列表。类型命名约定仍用于候选文件排序。Binder 的自动边需要匹配 AIDL 与 Stub，或手写事务码及实现。匿名类以外部类、基类和声明行合成显示名。
+
+文件索引不含所有声明。若短类名冲突，明确的包路径和 import 可以帮助定位，但存在歧义时仍可能选择错误文件。仓库名与端点没有词汇关联时可能找不到独立模块。不能保证发现所有接口实现。字段别名、异步顺序、注册覆盖和集合读写是近似建模。置信度仍是启发式分级，不能当作准确率。Java 中的 native 声明可作终点，但不会自动穿透到 JNI。
 
 ## 指定文件与跨边界分析
 

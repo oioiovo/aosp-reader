@@ -1,3 +1,4 @@
+import { extra, sites } from "./extended.js";
 import assert from "node:assert/strict";
 // Acceptance oracles only. This module is never imported by the MCP server.
 const checks = [
@@ -63,8 +64,15 @@ export function verify(v, i) {
     if (j) assert.equal(edges[j - 1].to, e.from);
     for (const x of [e.site, e.definition, e.aidl, e.factory].filter(Boolean)) {
       assert(
-        x.startsWith(
-          "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-14.0.0_r1/",
+        [
+          "frameworks/base",
+          ...(i === 25 ? ["packages/modules/Connectivity"] : []),
+        ].some((repo) =>
+          x.startsWith(
+            "https://android.googlesource.com/platform/" +
+              repo +
+              "/+/refs/tags/android-14.0.0_r1/",
+          ),
         ),
       );
       assert(/#\d+$/.test(x));
@@ -73,6 +81,37 @@ export function verify(v, i) {
   }
   const sequence = edges.flatMap((e) => [e.kind, e.code, e.interface, e.to]);
   let last = -1;
+  if (i >= checks.length) {
+    const j = i - checks.length;
+    const [from, to, expected] = extra[j];
+    assert.equal(v.from, from);
+    assert.equal(v.to, to);
+    assert.deepEqual(
+      edges.map((e) => Number(e.site.split("#").pop())),
+      sites[j],
+    );
+    if (expected.startsWith("I") && !expected.includes("."))
+      assert(
+        edges.some(
+          (e) => e.kind === "binder" && e.interface === expected && e.aidl,
+        ),
+      );
+    if (expected === "IAudioService")
+      assert(
+        edges.some((e) => e.interface === "ISessionManager") &&
+          edges.some((e) => e.kind === "callback"),
+      );
+    if (expected === "IConnectivityManager")
+      assert(
+        edges.at(-1).definition.includes("/packages/modules/Connectivity/"),
+      );
+    if (expected === "IPackageManager")
+      assert(
+        edges.some((e) => e.kind === "virtual" && e.to.endsWith(".recompute")),
+      );
+    assert(sequence.includes(expected));
+    return;
+  }
   for (const expected of checks[i]) {
     last = sequence.indexOf(expected, last + 1);
     assert(last >= 0, "Missing or misplaced " + expected);

@@ -1,20 +1,10 @@
+import { discover } from "./catalog.js";
 import { setTimeout as sleep } from "node:timers/promises";
-import { context, tree, url, file, revision } from "../source/gitiles.js";
+import { context, url, file, revision } from "../source/gitiles.js";
 import { parseJava, aidl } from "./graph.js";
 import { explore } from "./paths.js";
 const maxFiles = 44,
   maxCharacters = 18500000;
-const core = "core/java/android/app";
-const dirs = [
-  core,
-  core + "/servertransaction",
-  "services/core/java/com/android/server/wm",
-  "core/java/android/os",
-  "core/java/android/content",
-  "core/java/android/view",
-  "core/java/com/android/internal/policy",
-  "services/core/java/com/android/server/am",
-];
 const short = (s) => s.split(".").slice(-2).join(".");
 const owner = (s) => short(s).split(".")[0];
 const cache = new Map();
@@ -38,16 +28,14 @@ async function fetchParsed(dest, remote) {
   return result;
 }
 export async function automatic(a) {
-  const repo = "platform/frameworks/base",
-    ref = revision(a.ref || "14");
+  const ref = revision(a.ref || "14");
   const from = a.from.includes(".")
     ? short(a.from)
     : owner(a.to) + "." + a.from;
   const to = a.to.includes(".") ? short(a.to) : owner(from) + "." + a.to;
   if (!a.from.includes(".") && !a.to.includes("."))
     throw Error("Qualify at least one endpoint as Class.method");
-  const names = new Map(),
-    errors = [],
+  const errors = [],
     files = [],
     partial = [],
     loaded = new Set(),
@@ -55,7 +43,6 @@ export async function automatic(a) {
     defs = [],
     contracts = [];
   const sources = new Map(),
-    imports = new Set(),
     fieldCounts = new Map();
   let chars = 0,
     retries = 0,
@@ -82,35 +69,24 @@ export async function automatic(a) {
       }
     }
   }
-  async function directory(path) {
-    try {
-      const entries = (await remote(() => tree({ repo, ref, path }))).entries;
-      for (const e of entries) {
-        const k = e.name.replace(/\.(java|aidl)$/, "");
-        if (k !== e.name && (!names.has(k) || e.name.endsWith(".java")))
-          names.set(k, path + "/" + e.name);
-      }
-    } catch (e) {
-      errors.push({ path, reason: e.message });
-    }
-  }
-  for (let i = 0; i < dirs.length; i += 4)
-    await Promise.all(dirs.slice(i, i + 4).map(directory));
-  for (const endpoint of [a.from, a.to]) {
-    const parts = endpoint.split(".");
-    if (parts.length > 2 && parts[0] === "android")
-      names.set(
-        owner(endpoint),
-        "core/java/" + parts.slice(0, -1).join("/") + ".java",
-      );
-  }
+  const { names, scanned, catalog, entry } = await discover(
+    ref,
+    [a.from, a.to].filter((x) => x.includes(".")),
+    remote,
+    errors,
+  );
+  const aliases = new Map(
+    [a.from, a.to]
+      .filter((x) => x.includes("."))
+      .map((x) => [owner(x), entry(x)]),
+  );
   async function load(t) {
-    const path = names.get(t);
+    const dest = names.get(t);
+    const path = dest?.path;
     if (!path || loaded.has(t)) return;
     loaded.add(t);
     try {
-      const dest = { repo, ref, path },
-        source = url(dest),
+      const source = url(dest),
         entry = await fetchParsed(dest, remote);
       if ((chars += entry.size) > maxCharacters)
         throw Error("Source budget exceeded");
@@ -128,33 +104,28 @@ export async function automatic(a) {
       for (const d of p.defs) sources.set(d.owner, t);
       for (const pkg of entry.imports) {
         const k = pkg.split(".").at(-1);
-        if (
-          !names.has(k) &&
-          /^[A-Z]/.test(k) &&
-          !/^I[A-Z]/.test(k) &&
-          !pkg
-            .split(".")
-            .slice(0, -1)
-            .some((x) => /^[A-Z]/.test(x)) &&
-          !pkg.startsWith("com.android.server.") &&
-          !pkg.startsWith("androidx.")
-        ) {
-          imports.add(k);
-          names.set(k, "core/java/" + pkg.replaceAll(".", "/") + ".java");
-        }
+        const exact = catalog
+          .get(k)
+          ?.find((x) =>
+            x.path.endsWith("/" + pkg.replaceAll(".", "/") + ".java"),
+          );
+        if (exact && !loaded.has(k) && !aliases.has(k)) names.set(k, exact);
       }
     } catch (e) {
       errors.push({ path, reason: e.message });
     }
   }
-  await Promise.all([load(owner(from)), load(owner(to))]);
+  const initial = new Set(
+    [owner(from), owner(to)].map((x) => aliases.get(x) || x),
+  );
+  await Promise.all([...initial].map(load));
   let result,
     remaining = 0;
   while (true) {
     const wanted = new Map();
     function want(t, score = 0) {
       if (loaded.has(t) || sources.has(t) || !names.has(t)) return;
-      if (imports.has(t) && score < 105) return;
+
       wanted.set(
         t,
         Math.max(
@@ -162,6 +133,18 @@ export async function automatic(a) {
           score + Math.min(3, fieldCounts.get(t) || 0) * 15,
         ),
       );
+    }
+    // Rank declarations which bridge the known source and destination types.
+    const goalName = to.split(".")[1];
+    for (const env of envs) {
+      for (const [cls, parent] of env.parents)
+        if (
+          parent.endsWith(".Stub") &&
+          defs.some(
+            (d) => d.owner === cls && d.calls.some((c) => c.name === goalName),
+          )
+        )
+          want(parent.slice(0, -5), 400);
     }
     // A superclass and implemented interfaces are direct evidence, even
     // when the method declaration is inherited by a nested class.
@@ -185,11 +168,27 @@ export async function automatic(a) {
         envs.some((e) => [...e.parents.values()].includes(i + ".Stub"))
       )
         continue;
-      for (const t of fieldCounts.keys())
-        if (t !== i && t.endsWith(last) && !t.startsWith("I")) want(t, 130);
+      // Candidate discovery only. Actual Binder edges require a parsed Stub.
+      const stem = i
+        .replace(/^I(?=[A-Z])/, "")
+        .replace(/(Manager|Service)$/, "");
+      if (stem.length > 2) {
+        const matches = [...names.keys()].filter(
+          (t) =>
+            t.endsWith(stem + "Service") && names.get(t).path.endsWith(".java"),
+        );
+        if (matches.length <= 4) for (const t of matches) want(t, 205);
+      }
+      const dir = names.get(i)?.path.split("/").slice(0, -1).join("/");
+      for (const t of fieldCounts.keys()) {
+        if (t === i || !t.endsWith(last) || t.startsWith("I")) continue;
+        const samePackage =
+          dir && names.get(t)?.path.split("/").slice(0, -1).join("/") === dir;
+        want(t, samePackage && !names.has(i.slice(1) + "Service") ? 315 : 130);
+      }
     }
     defs.sort((a, b) => a.source.localeCompare(b.source));
-    result = explore({
+    const query = {
       defs,
       envs,
       contracts,
@@ -199,7 +198,15 @@ export async function automatic(a) {
       line: a.line,
       toLine: a.toLine,
       depth: a.depth || 55,
-    });
+    };
+    result = explore(query);
+    if (!result.found && result.starts > 1 && result.ends) {
+      const fallback = explore({ ...query, allEntries: true });
+      if (fallback.found || fallback.search.truncated) {
+        result = fallback;
+        result.entryFallback = true;
+      }
+    }
     remaining = wanted.size;
     // Resolve constructor summaries only for competing object allocations.
     if (result.found && !limited) {
@@ -226,7 +233,8 @@ export async function automatic(a) {
       break;
     const next = [...wanted]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, Math.min(4, maxFiles - loaded.size));
+      .slice(0, Math.min(4, maxFiles - loaded.size))
+      .filter((x, i, list) => !i || x[1] >= list[0][1] * 0.85);
     if (!next.length) break;
     await Promise.all(next.map(([t]) => load(t)));
   }
@@ -266,11 +274,12 @@ export async function automatic(a) {
     from,
     to,
     assumptions: [
-      "lowest arity entry",
+      result.entryFallback ? "alternate overload" : "lowest arity entry",
       "normal paths only",
       "bounded static dispatch",
     ],
     ...result,
+    discovery: { roots: scanned, classes: names.size },
     retries,
     files: files.sort(),
     partial,
